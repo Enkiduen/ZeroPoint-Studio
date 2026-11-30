@@ -1,0 +1,3 @@
+@echo off
+echo Starting ZeroPoint Studio v3.0 ...
+start " "%~dp0index.html"

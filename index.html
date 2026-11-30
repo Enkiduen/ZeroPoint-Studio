@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ZeroPoint Studio v3.0 - 多视角本地复盘与智能导播台</title>
+<style>
+  :root {
+    --bg: #f5f5f7;
+    --card: #ffffff;
+    --text: #1d1d1f;
+    --sub: #6e6e73;
+    --accent: #0071e3;
+    --accent-hover: #0077ed;
+    --border: #d2d2d7;
+    --danger: #ff3b30;
+    --success: #34c759;
+    --warn: #ff9500;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif; }
+  body { background: var(--bg); color: var(--text); padding: 18px; min-height: 100vh; }
+
+  .header { display: flex; justify-content: space-between; align-items: center; max-width: 1560px; margin: 0 auto 16px; flex-wrap: wrap; gap: 10px; }
+  .header-left { display: flex; align-items: center; gap: 10px; }
+  .header h1 { font-size: 20px; font-weight: 600; letter-spacing: -0.3px; }
+  .badge { background: #e8f2ff; color: var(--accent); font-size: 12px; padding: 4px 10px; border-radius: 999px; font-weight: 500; }
+  .badge-green { background: #e9f9ee; color: #1e8e3e; }
+  .shortcuts { font-size: 12px; color: var(--sub); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  .layout { display: grid; grid-template-columns: 1fr 340px; gap: 18px; max-width: 1560px; margin: 0 auto; }
+  @media (max-width: 1080px) { .layout { grid-template-columns: 1fr; } }
+
+  .stage-card, .panel-card { background: var(--card); border-radius: 16px; padding: 18px; box-shadow: 0 4px 20px rgba(0,0,0,0.04); border: 1px solid rgba(0,0,0,0.06); }
+
+  /* Video Stage - Supports Single Mode & 1-Main-2-Sub Mode with ZERO extra decoding */
+  .stage-toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-size: 13px; }
+  .sync-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 4px 10px; border-radius: 999px; background: #f2f2f7; color: var(--sub); }
+  .sync-dot { width: 8px; height: 8px; border-radius: 50%; background: #a1a1a6; }
+  .sync-dot.ok { background: var(--success); }
+  .sync-dot.warn { background: var(--warn); }
+
+  .stage-container {
+    position: relative;
+    background: #0d0d0f;
+    border-radius: 12px;
+    overflow: hidden;
+    aspect-ratio: 16 / 9;
+    margin-bottom: 14px;
+    display: grid;
+    gap: 6px;
+    padding: 0;
+  }
+  .stage-container.mode-single { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+  .stage-container.mode-multi { grid-template-columns: 3fr 1fr; grid-template-rows: 1fr 1fr; padding: 6px; }
+
+  .vid-slot {
+    position: relative;
+    background: #141416;
+    border-radius: 8px;
+    overflow: hidden;
+    display: none;
+    cursor: pointer;
+    border: 2px solid transparent;
+  }
+  .vid-slot video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
+  .vid-label {
+    position: absolute; top: 10px; left: 10px;
+    background: rgba(0,0,0,0.68); color: #fff;
+    padding: 4px 10px; border-radius: 6px; font-size: 12px;
+    backdrop-filter: blur(8px); pointer-events: none;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .vid-drift { font-size: 11px; color: #a1a1a6; }
+
+  /* Single mode visibility */
+  .mode-single .vid-slot.is-main { display: block; border-radius: 0; border: none; }
+  /* Multi mode (1 Main + 2 Sub) layout */
+  .mode-multi .vid-slot { display: block; }
+  .mode-multi .vid-slot.is-main { grid-column: 1 / 2; grid-row: 1 / 3; border-color: var(--accent); }
+  .mode-multi .vid-slot:not(.is-main) { opacity: 0.88; }
+  .mode-multi .vid-slot:not(.is-main):hover { opacity: 1; border-color: #666; }
+
+  .empty-hint {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; color: #8e8e93;
+    font-size: 14px; text-align: center; pointer-events: none; z-index: 2; padding: 20px;
+  }
+
+  /* Camera Controls */
+  .sub-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 14px; }
+  @media (max-width: 720px) { .sub-grid { grid-template-columns: 1fr; } }
+
+  .cam-box { background: #fafafa; border: 2px solid transparent; border-radius: 12px; padding: 12px; cursor: pointer; transition: all 0.15s ease; }
+  .cam-box.active { border-color: var(--accent); background: #f0f7ff; }
+  .cam-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 13px; font-weight: 600; }
+  .cam-key { background: #e5e5ea; color: #333; padding: 2px 7px; border-radius: 5px; font-size: 11px; }
+  .cam-box.active .cam-key { background: var(--accent); color: #fff; }
+  .cam-controls { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+  .file-label { display: inline-block; background: #fff; border: 1px solid var(--border); padding: 4px 9px; border-radius: 7px; font-size: 12px; cursor: pointer; font-weight: 500; }
+  .file-label:hover { background: #f2f2f7; }
+  input[type="file"] { display: none; }
+
+  .btn { background: #fff; border: 1px solid var(--border); color: var(--text); padding: 5px 10px; border-radius: 8px; font-size: 12px; cursor: pointer; transition: 0.15s; font-weight: 500; }
+  .btn:hover { background: #f2f2f7; }
+  .btn-sm { padding: 3px 7px; font-size: 11px; border-radius: 6px; }
+  .btn-primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-success { background: var(--success); color: #fff; border-color: var(--success); }
+  .btn-success:hover { filter: brightness(0.95); }
+  .offset-tag { font-size: 11px; color: var(--sub); margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Master Transport */
+  .transport { display: flex; align-items: center; gap: 10px; padding-top: 12px; border-top: 1px solid #eee; flex-wrap: wrap; }
+  .transport input[type="range"] { flex: 1; min-width: 180px; accent-color: var(--accent); cursor: pointer; }
+  .time-display { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--sub); min-width: 110px; text-align: right; }
+
+  /* Right Panel */
+  .panel-section { margin-bottom: 16px; padding-bottom: 16px; border-bottom: 1px solid #eee; }
+  .panel-section:last-child { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }
+  .panel-title { font-size: 14px; font-weight: 600; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .control-row { display: flex; justify-content: space-between; align-items: center; font-size: 13px; margin-bottom: 8px; gap: 8px; }
+  .control-row input[type="number"] { width: 64px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; text-align: center; }
+
+  .event-list { max-height: 250px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .event-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; background: #f5f5f7; border-radius: 8px; font-size: 12px; cursor: pointer; border: 1px solid transparent; transition: 0.12s; }
+  .event-item:hover { background: #e8f2ff; border-color: #b8daff; }
+  .event-item.triggered { background: #e9f9ee; border-color: #a3e6b8; }
+
+  .tips { font-size: 12px; color: var(--sub); line-height: 1.6; }
+  kbd { background: #eee; border: 1px solid #ccc; border-radius: 4px; padding: 1px 5px; font-size: 11px; font-family: monospace; color: #333; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="header-left">
+    <h1>ZeroPoint Studio</h1>
+    <span class="badge">v3.0 本地导播台</span>
+    <span class="badge badge-green">纯离线 · 零联网</span>
+  </div>
+  <div class="shortcuts">
+    <span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 切视角</span>
+    <span><kbd>Space</kbd> 播放/暂停</span>
+    <span><kbd>←</kbd><kbd>→</kbd> ±5秒</span>
+    <span><kbd>L</kbd> 切换一主二副</span>
+  </div>
+</div>
+
+<div class="layout">
+  <!-- Left: Video Stage & Controls -->
+  <div class="stage-card">
+    <div class="stage-toolbar">
+      <div class="sync-pill">
+        <span class="sync-dot" id="syncDot"></span>
+        <span id="syncStatusText">主时钟防漂移：待机</span>
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button class="btn" id="layoutBtn" onclick="toggleLayout()">切换到：一主二副同显</button>
+        <button class="btn" onclick="forceResyncNow()">立即强制对齐</button>
+      </div>
+    </div>
+
+    <div class="stage-container mode-single" id="stageContainer">
+      <div class="empty-hint" id="emptyHint">
+        <div style="font-size:15px; color:#d1d1d6; margin-bottom:6px;">导入 1~3 个本地录像文件（MP4 / WebM）即可开始</div>
+        <div>所有画面均在本地解码，不上传任何数据</div>
+      </div>
+
+      <div class="vid-slot is-main" id="slot0" onclick="switchCam(0, true)">
+        <video id="vid0" playsinline preload="auto"></video>
+        <div class="vid-label"><span>视角 1（队长 · 主时钟）</span><span class="vid-drift" id="drift0"></span></div>
+      </div>
+
+      <div class="vid-slot" id="slot1" onclick="switchCam(1, true)">
+        <video id="vid1" playsinline preload="auto"></video>
+        <div class="vid-label"><span>视角 2（队友 A）</span><span class="vid-drift" id="drift1"></span></div>
+      </div>
+
+      <div class="vid-slot" id="slot2" onclick="switchCam(2, true)">
+        <video id="vid2" playsinline preload="auto"></video>
+        <div class="vid-label"><span>视角 3（队友 B）</span><span class="vid-drift" id="drift2"></span></div>
+      </div>
+    </div>
+
+    <!-- 3 Cam Control Boxes -->
+    <div class="sub-grid">
+      <div class="cam-box active" id="camBox0" onclick="switchCam(0, true)">
+        <div class="cam-header">
+          <span>视角 1（队长）</span>
+          <span class="cam-key">键 1</span>
+        </div>
+        <div class="cam-controls" onclick="event.stopPropagation()">
+          <label class="file-label">导入视频<input type="file" accept="video/*" onchange="loadVideo(0, this)"></label>
+          <button class="btn btn-sm" onclick="markSyncPoint(0)">设为对齐点</button>
+          <button class="btn btn-sm" onclick="nudgeOffset(0, -0.1)">-0.1s</button>
+          <button class="btn btn-sm" onclick="nudgeOffset(0, 0.1)">+0.1s</button>
+        </div>
+        <div class="offset-tag" id="info0">未加载 | 偏移: 0.00s</div>
+      </div>
+
+      <div class="cam-box" id="camBox1" onclick="switchCam(1, true)">
+        <div class="cam-header">
+          <span>视角 2（队友 A）</span>
+          <span class="cam-key">键 2</span>
+        </div>
+        <div class="cam-controls" onclick="event.stopPropagation()">
+          <label class="file-label">导入视频<input type="file" accept="video/*" onchange="loadVideo(1, this)"></label>
+          <button class="btn btn-sm" onclick="markSyncPoint(1)">设为对齐点</button>
+          <button class="btn btn-sm" onclick="nudgeOffset(1, -0.1)">-0.1s</button>
+          <button class="btn btn-sm" onclick="nudgeOffset(1, 0.1)">+0.1s</button>
+        </div>
+        <div class="offset-tag" id="info1">未加载 | 偏移: 0.00s</div>
+      </div>
+
+      <div class="cam-box" id="camBox2" onclick="switchCam(2, true)">
+        <div class="cam-header">
+          <span>视角 3（队友 B）</span>
+          <span class="cam-key">键 3</span>
+        </div>
+        <div class="cam-controls" onclick="event.stopPropagation()">
+          <label class="file-label">导入视频<input type="file" accept="video/*" onchange="loadVideo(2, this)"></label>
+          <button class="btn btn-sm" onclick="markSyncPoint(2)">设为对齐点</button>
+          <button class="btn btn-sm" onclick="nudgeOffset(2, -0.1)">-0.1s</button>
+          <button class="btn btn-sm" onclick="nudgeOffset(2, 0.1)">+0.1s</button>
+        </div>
+        <div class="offset-tag" id="info2">未加载 | 偏移: 0.00s</div>
+      </div>
+    </div>
+
+    <!-- Master Transport -->
+    <div class="transport">
+      <button class="btn btn-primary" id="playBtn" onclick="togglePlay()">播放</button>
+      <button class="btn" onclick="stepSeek(-5)">-5s</button>
+      <button class="btn" onclick="stepSeek(5)">+5s</button>
+      <input type="range" id="seekBar" min="0" max="100" step="0.05" value="0" oninput="onSeek(this.value)">
+      <div class="time-display" id="timeDisplay">00:00 / 00:00</div>
+    </div>
+  </div>
+
+  <!-- Right Panel: Sync & Auto-Director -->
+  <div class="panel-card">
+    <div class="panel-section">
+      <div class="panel-title">
+        <span>时间轴对齐（主时钟驱动）</span>
+        <button class="btn btn-success btn-sm" onclick="applySyncLock()">一键锁定同步</button>
+      </div>
+      <div class="control-row">
+        <span>开启自动防漂移校准</span>
+        <input type="checkbox" id="antiDriftToggle" checked>
+      </div>
+      <div class="tips">
+        1. 分别切到各视角，拖到同一瞬间（如击杀/破甲），点「设为对齐点」。<br>
+        2. 点「一键锁定同步」，之后视角 2/3 自动跟随视角 1，偏差超 0.25s 自动追帧对齐。
+      </div>
+    </div>
+
+    <div class="panel-section">
+      <div class="panel-title">
+        <span>智能自动导播</span>
+        <div style="display:flex; gap:6px;">
+          <label class="file-label">导入 JSON<input type="file" accept=".json" onchange="loadEvents(this)"></label>
+          <button class="btn btn-sm" onclick="exportEvents()">导出</button>
+        </div>
+      </div>
+
+      <div class="control-row">
+        <span>开启自动切视角</span>
+        <input type="checkbox" id="autoDirectorToggle" checked>
+      </div>
+      <div class="control-row">
+        <span>切换冷却锁（防来回跳）</span>
+        <span><input type="number" id="cooldownInput" value="3" min="0" max="30" step="0.5"> 秒</span>
+      </div>
+      <div class="control-row">
+        <button class="btn" style="width:100%;" onclick="addCurrentEvent()">+ 将当前时间与视角记为高光点</button>
+      </div>
+
+      <div class="event-list" id="eventList">
+        <div class="tips">尚未导入事件 JSON。可导入同目录的「示例事件轴.json」，或播放时手动点击上方按钮打点。</div>
+      </div>
+    </div>
+
+    <div class="panel-section">
+      <div class="panel-title"><span>运行日志</span></div>
+      <div class="tips" id="statusLog">就绪 · 音轨独占已开启（仅保留主视角声音）。</div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const videos = [
+    document.getElementById('vid0'),
+    document.getElementById('vid1'),
+    document.getElementById('vid2')
+  ];
+  const slots = [
+    document.getElementById('slot0'),
+    document.getElementById('slot1'),
+    document.getElementById('slot2')
+  ];
+  const camNames = ['视角 1（队长）', '视角 2（队友 A）', '视角 3（队友 B）'];
+
+  let activeCam = 0;
+  let isPlaying = false;
+  let isMultiLayout = false;
+  let loaded = [false, false, false];
+  let fileNames = ['', '', ''];
+  let syncMarks = [0, 0, 0];
+  let offsets = [0, 0, 0]; // offset relative to master clock (cam 0)
+  let events = [];
+
+  // Anti-jump state for Auto-Director
+  let prevMasterTime = 0;
+  let lastSwitchTimestamp = 0;
+  let lastTriggeredIdx = -1;
+
+  function log(msg) {
+    const now = new Date();
+    const ts = now.toTimeString().slice(0, 8);
+    document.getElementById('statusLog').textContent = `[${ts}] ${msg}`;
+  }
+
+  function getMasterIndex() {
+    if (loaded[0]) return 0;
+    const idx = loaded.findIndex(Boolean);
+    return idx === -1 ? 0 : idx;
+  }
+
+  function loadVideo(idx, input) {
+    const file = input.files[0];
+    if (!file) return;
+    if (videos[idx].src) URL.revokeObjectURL(videos[idx].src);
+    videos[idx].src = URL.createObjectURL(file);
+    videos[idx].load();
+    loaded[idx] = true;
+    fileNames[idx] = file.name;
+    document.getElementById('emptyHint').style.display = 'none';
+    updateInfo(idx);
+    applyAudioExclusivity();
+
+    videos[idx].onloadedmetadata = () => {
+      const mIdx = getMasterIndex();
+      if (idx === mIdx) {
+        document.getElementById('seekBar').max = videos[idx].duration || 100;
+      }
+      log(`已加载 ${camNames[idx]}：${file.name}`);
+    };
+  }
+
+  function updateInfo(idx) {
+    const el = document.getElementById('info' + idx);
+    const name = fileNames[idx]
+      ? (fileNames[idx].length > 14 ? fileNames[idx].slice(0, 14) + '...' : fileNames[idx])
+      : '未加载';
+    el.textContent = `${name} | 偏移: ${offsets[idx] >= 0 ? '+' : ''}${offsets[idx].toFixed(2)}s`;
+  }
+
+  function applyAudioExclusivity() {
+    videos.forEach((v, i) => {
+      v.muted = (i !== activeCam);
+    });
+  }
+
+  function switchCam(idx, isManual = false) {
+    if (idx < 0 || idx > 2) return;
+    activeCam = idx;
+    slots.forEach((s, i) => s.classList.toggle('is-main', i === idx));
+    videos.forEach((v, i) => {
+      document.getElementById('camBox' + i).classList.toggle('active', i === idx);
+    });
+    applyAudioExclusivity();
+    if (isManual) {
+      lastSwitchTimestamp = Date.now();
+      log(`手动切至 ${camNames[idx]}`);
+    }
+  }
+
+  function toggleLayout() {
+    isMultiLayout = !isMultiLayout;
+    const container = document.getElementById('stageContainer');
+    container.classList.toggle('mode-multi', isMultiLayout);
+    container.classList.toggle('mode-single', !isMultiLayout);
+    document.getElementById('layoutBtn').textContent = isMultiLayout
+      ? '切换到：单主屏模式'
+      : '切换到：一主二副同显';
+  }
+
+  function markSyncPoint(idx) {
+    if (!loaded[idx]) return alert('请先导入该视角的视频');
+    syncMarks[idx] = videos[idx].currentTime;
+    log(`${camNames[idx]} 对齐点已记录：${syncMarks[idx].toFixed(2)}s`);
+  }
+
+  function applySyncLock() {
+    const mIdx = getMasterIndex();
+    const base = syncMarks[mIdx];
+    for (let i = 0; i < 3; i++) {
+      offsets[i] = (i === mIdx) ? 0 : (syncMarks[i] - base);
+      updateInfo(i);
+    }
+    forceResyncNow();
+    log('三视角已按对齐点锁定同步，主时钟防漂移已激活！');
+  }
+
+  function nudgeOffset(idx, delta) {
+    offsets[idx] = Math.round((offsets[idx] + delta) * 100) / 100;
+    updateInfo(idx);
+    const mIdx = getMasterIndex();
+    if (loaded[idx] && loaded[mIdx] && idx !== mIdx) {
+      videos[idx].currentTime = Math.max(0, videos[mIdx].currentTime + offsets[idx]);
+    }
+  }
+
+  function forceResyncNow() {
+    const mIdx = getMasterIndex();
+    if (!loaded[mIdx]) return;
+    const masterTime = videos[mIdx].currentTime;
+    videos.forEach((v, i) => {
+      if (!loaded[i] || i === mIdx) return;
+      v.playbackRate = 1.0;
+      const target = Math.max(0, Math.min(v.duration || 99999, masterTime + offsets[i]));
+      v.currentTime = target;
+    });
+    log('已执行全视角强制时间对齐');
+  }
+
+  function togglePlay() {
+    const mIdx = getMasterIndex();
+    if (!loaded[mIdx]) return alert('请先导入至少一个视频');
+    isPlaying = !isPlaying;
+    document.getElementById('playBtn').textContent = isPlaying ? '暂停' : '播放';
+    if (isPlaying) {
+      forceResyncNow();
+      prevMasterTime = videos[mIdx].currentTime;
+    }
+    videos.forEach((v, i) => {
+      if (!loaded[i]) return;
+      v.playbackRate = 1.0;
+      if (isPlaying) {
+        v.play().catch(() => {});
+      } else {
+        v.pause();
+      }
+    });
+  }
+
+  function onSeek(val) {
+    const t = parseFloat(val);
+    const mIdx = getMasterIndex();
+    videos.forEach((v, i) => {
+      if (!loaded[i]) return;
+      v.playbackRate = 1.0;
+      const target = (i === mIdx) ? t : Math.max(0, t + offsets[i]);
+      v.currentTime = Math.min(v.duration || target, target);
+    });
+    prevMasterTime = t;
+    lastTriggeredIdx = -1;
+  }
+
+  function stepSeek(delta) {
+    const mIdx = getMasterIndex();
+    if (!loaded[mIdx]) return;
+    const next = Math.max(0, Math.min(videos[mIdx].duration || 100, videos[mIdx].currentTime + delta));
+    onSeek(next);
+  }
+
+  function formatTime(s) {
+    if (isNaN(s) || s < 0) return '00:00';
+    const m = Math.floor(s / 60);
+    const sec = Math.floor(s % 60);
+    return `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+  }
+
+  // Flexible JSON parser: supports standard array or wrapped objects with common field names
+  function normalizeEvents(raw) {
+    let arr = Array.isArray(raw) ? raw : (raw.events || raw.highlights || raw.timeline || raw.data || []);
+    if (!Array.isArray(arr)) return [];
+
+    return arr.map((item, idx) => {
+      let time = Number(item.time ?? item.timestamp ?? item.t ?? item.start ?? item.second ?? 0);
+      // If timestamp looks like milliseconds (> 10000 and video duration < 10000), convert to seconds
+      if (time > 10000 && (!loaded[0] || time > (videos[0].duration || 3600) * 2)) {
+        time = time / 1000;
+      }
+      let cam = Number(item.cam ?? item.camera ?? item.view ?? item.player_index ?? 0);
+      if (isNaN(cam) || cam < 0 || cam > 2) cam = 0;
+      let label = String(item.label ?? item.event ?? item.title ?? item.type ?? item.desc ?? `事件 #${idx + 1}`);
+      return { time: Math.max(0, time), cam: Math.floor(cam), label };
+    }).sort((a, b) => a.time - b.time);
+  }
+
+  function loadEvents(input) {
+    const file = input.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const text = e.target.result.replace(/^\uFEFF/, ''); // Strip UTF-8 BOM if present
+        const raw = JSON.parse(text);
+        const parsed = normalizeEvents(raw);
+        if (parsed.length === 0) {
+          alert('未在 JSON 中找到有效的事件数组（需包含 time / cam / label 字段）。');
+          return;
+        }
+        events = parsed;
+        lastTriggeredIdx = -1;
+        renderEvents();
+        log(`成功导入 ${events.length} 条高光事件`);
+      } catch (err) {
+        alert('JSON 解析失败，请检查文件是否为标准 UTF-8 编码的 JSON 格式。');
+      }
+    };
+    reader.readAsText(file, 'utf-8');
+  }
+
+  function addCurrentEvent() {
+    const mIdx = getMasterIndex();
+    if (!loaded[mIdx]) return alert('请先导入视频');
+    const t = Math.round(videos[mIdx].currentTime * 10) / 10;
+    const label = prompt('输入该高光点描述（如：破甲/击倒/团灭）：', '高光瞬间');
+    if (label === null) return;
+    events.push({ time: t, cam: activeCam, label: label.trim() || '高光瞬间' });
+    events.sort((a, b) => a.time - b.time);
+    renderEvents();
+    log(`已添加高光点：${formatTime(t)} -> ${camNames[activeCam]}`);
+  }
+
+  function exportEvents() {
+    if (events.length === 0) return alert('当前没有可导出的事件');
+    const blob = new Blob([JSON.stringify(events, null, 2)], { type: 'application/json;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'ZeroPoint_导播事件轴.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  function renderEvents() {
+    const list = document.getElementById('eventList');
+    if (events.length === 0) {
+      list.innerHTML = '<div class="tips">暂无事件。</div>';
+      return;
+    }
+    list.innerHTML = '';
+    events.forEach((ev, i) => {
+      const div = document.createElement('div');
+      div.className = 'event-item' + (i === lastTriggeredIdx ? ' triggered' : '');
+      div.innerHTML = `<span><b>${formatTime(ev.time)}</b> · ${ev.label}</span><span class="badge">视角 ${ev.cam + 1}</span>`;
+      div.onclick = () => {
+        onSeek(ev.time);
+        switchCam(ev.cam, true);
+      };
+      list.appendChild(div);
+    });
+  }
+
+  // Core Engine Loop 1: Timeline UI + Edge-Triggered Auto-Director with Cooldown Lock (100ms)
+  setInterval(() => {
+    const mIdx = getMasterIndex();
+    if (!loaded[mIdx]) return;
+    const refVid = videos[mIdx];
+    const currTime = refVid.currentTime;
+
+    document.getElementById('seekBar').value = currTime;
+    document.getElementById('timeDisplay').textContent = `${formatTime(currTime)} / ${formatTime(refVid.duration)}`;
+
+    if (isPlaying && document.getElementById('autoDirectorToggle').checked && events.length > 0) {
+      const cooldownMs = Math.max(0, Number(document.getElementById('cooldownInput').value) || 0) * 1000;
+      const now = Date.now();
+
+      // Edge-trigger: only fire when master clock crosses ev.time going forward
+      for (let i = 0; i < events.length; i++) {
+        const ev = events[i];
+        if (prevMasterTime < ev.time && currTime >= ev.time && i !== lastTriggeredIdx) {
+          if (now - lastSwitchTimestamp >= cooldownMs) {
+            lastTriggeredIdx = i;
+            lastSwitchTimestamp = now;
+            if (ev.cam !== activeCam) {
+              switchCam(ev.cam, false);
+            }
+            renderEvents();
+            log(`自动导播 -> ${camNames[ev.cam]}（${ev.label}）`);
+          } else {
+            log(`冷却锁生效，跳过高频切换（${ev.label}）`);
+          }
+          break;
+        }
+      }
+    }
+    prevMasterTime = currTime;
+  }, 100);
+
+  // Core Engine Loop 2: Master Clock Anti-Drift Stabilizer (500ms)
+  setInterval(() => {
+    const mIdx = getMasterIndex();
+    const dot = document.getElementById('syncDot');
+    const txt = document.getElementById('syncStatusText');
+
+    if (!loaded[mIdx] || !isPlaying || !document.getElementById('antiDriftToggle').checked) {
+      dot.className = 'sync-dot';
+      txt.textContent = loaded[mIdx] ? '主时钟防漂移：已暂停' : '主时钟防漂移：待机';
+      return;
+    }
+
+    const masterTime = videos[mIdx].currentTime;
+    let maxDrift = 0;
+
+    videos.forEach((v, i) => {
+      const driftEl = document.getElementById('drift' + i);
+      if (!loaded[i] || i === mIdx) {
+        driftEl.textContent = '';
+        return;
+      }
+      const expected = Math.max(0, masterTime + offsets[i]);
+      if (v.duration && expected >= v.duration) return;
+
+      const drift = v.currentTime - expected; // positive = too fast, negative = too slow
+      const absDrift = Math.abs(drift);
+      if (absDrift > maxDrift) maxDrift = absDrift;
+
+      driftEl.textContent = `偏差 ${drift >= 0 ? '+' : ''}${(drift * 1000).toFixed(0)}ms`;
+
+      if (absDrift > 0.8) {
+        // Hard resync if drift is too large
+        v.playbackRate = 1.0;
+        v.currentTime = expected;
+      } else if (absDrift > 0.25) {
+        // Soft speed adjustment to catch up smoothly without stutter
+        v.playbackRate = drift > 0 ? 0.94 : 1.06;
+      } else {
+        v.playbackRate = 1.0;
+      }
+    });
+
+    if (maxDrift <= 0.25) {
+      dot.className = 'sync-dot ok';
+      txt.textContent = `三端同步稳定（最大偏差 ${(maxDrift * 1000).toFixed(0)}ms）`;
+    } else {
+      dot.className = 'sync-dot warn';
+      txt.textContent = `正在自动追帧校准（偏差 ${(maxDrift * 1000).toFixed(0)}ms）`;
+    }
+  }, 500);
+
+  // Keyboard shortcuts
+  window.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT') return;
+    if (e.key === '1') switchCam(0, true);
+    if (e.key === '2') switchCam(1, true);
+    if (e.key === '3') switchCam(2, true);
+    if (e.key.toLowerCase() === 'l') toggleLayout();
+    if (e.code === 'ArrowLeft') stepSeek(-5);
+    if (e.code === 'ArrowRight') stepSeek(5);
+    if (e.code === 'Space') {
+      e.preventDefault();
+      togglePlay();
+    }
+  });
+</script>
+</body>
+</html>

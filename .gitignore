@@ -1,0 +1,8 @@
+# 忽略本地录像与临时文件，防止误传大文件或隐私日志
+*.mp4
+*.webm
+*.mkv
+*.mov
+*.log
+.DS_Store
+Thumbs.db
